@@ -1,0 +1,609 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>EventEye — Certificate Automation (Improved)</title>
+  <meta name="description" content="Generate personalized certificates, QR verification, export as PNG/PDF, and simulated bulk delivery. Improved UI, accessibility, performance and code structure." />
+
+  <!-- Tailwind (prototype) -->
+  <script src="https://cdn.tailwindcss.com"></script>
+  <!-- Libraries -->
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/FileSaver.js/2.0.5/FileSaver.min.js"></script>
+
+  <style>
+    /* A4 preview sizing for screen (keeps DPI for printing) */
+    .a4 {
+      width: 210mm;
+      height: 297mm;
+      box-sizing: border-box;
+      background-color: white;
+    }
+    /* small utility to hide from exports */
+    .no-export { display:inline-block; }
+    /* improve table readability */
+    .mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
+    /* subtle shadow for preview card */
+    .preview-wrap { background: linear-gradient(180deg, #ffffff 0%, #fbfdff 100%); }
+  </style>
+</head>
+<body class="bg-slate-50 min-h-screen p-6">
+  <div class="max-w-7xl mx-auto">
+    <header class="mb-6">
+      <h1 class="text-3xl font-bold text-sky-700">EventEye — Certificate Automation</h1>
+      <p class="text-slate-600">Improved prototype: robust CSV parsing, progress UI, better exports, accessibility and code structure.</p>
+    </header>
+
+    <main class="grid grid-cols-1 lg:grid-cols-3 gap-6" id="app">
+      <!-- Controls column -->
+      <section class="col-span-1 bg-white p-5 rounded shadow" aria-labelledby="controls-heading">
+        <h2 id="controls-heading" class="text-lg font-semibold mb-3">1) Import participants</h2>
+
+        <label class="block text-sm text-slate-600 mb-2">CSV format: <code class="mono">name,email,phone</code> (phone optional)</label>
+
+        <div class="mb-3">
+          <label class="block text-xs text-slate-500 mb-1">Drag & drop or choose a CSV</label>
+          <div id="dropzone" class="border-2 border-dashed border-slate-200 p-4 rounded text-center cursor-pointer bg-slate-50 focus:outline-none" tabindex="0">
+            <input id="csvFile" type="file" accept=".csv" class="hidden" />
+            <div id="dropLabel" class="text-sm text-slate-600">Drop CSV here or click to choose</div>
+          </div>
+        </div>
+
+        <label class="block mb-2 text-sm text-slate-600">Or paste CSV below</label>
+        <textarea id="csvText" class="w-full h-28 p-2 border rounded mb-3" placeholder="name,email,phone\nJatin Verma,jatin@example.com,919876543210"></textarea>
+
+        <div class="flex gap-2 mb-3">
+          <button id="parseCsvBtn" class="bg-sky-600 text-white px-4 py-2 rounded flex-1">Parse CSV</button>
+          <button id="clearBtn" class="bg-gray-200 px-4 py-2 rounded">Clear</button>
+        </div>
+
+        <hr class="my-4">
+
+        <h2 class="text-lg font-semibold mb-3">2) Certificate & event settings</h2>
+        <div class="space-y-2">
+          <input id="eventName" placeholder="Event name" class="w-full p-2 border rounded" value="Tech Fest 2025" />
+          <input id="organizerName" placeholder="Organizer" class="w-full p-2 border rounded" value="EventEye" />
+          <div class="grid grid-cols-2 gap-2">
+            <input id="eventDate" placeholder="Event date" class="w-full p-2 border rounded" value="October 3, 2025" />
+            <input id="issueDate" placeholder="Issue date" class="w-full p-2 border rounded" value="October 3, 2025" />
+          </div>
+          <div class="grid grid-cols-2 gap-2">
+            <input id="signerName" placeholder="Signer name" class="w-full p-2 border rounded" value="Dr. Ramesh Kumar" />
+            <input id="signerTitle" placeholder="Signer title" class="w-full p-2 border rounded" value="Head of Department" />
+          </div>
+          <input id="logoUrl" placeholder="Optional logo URL" class="w-full p-2 border rounded" value="https://i.imgur.com/6IUbEMO.png" />
+        </div>
+
+        <div class="mt-4">
+          <button id="renderAllBtn" class="bg-emerald-600 text-white px-4 py-2 rounded">Render Certificates</button>
+        </div>
+
+        <hr class="my-4">
+
+        <h2 class="text-lg font-semibold mb-2">3) Exports & sending</h2>
+        <div class="text-sm text-slate-600 mb-2">Exports are generated client-side. For production, move rendering to the server for reliability and scaling.</div>
+
+        <div class="flex gap-2 mb-2">
+          <button id="exportZipBtn" class="bg-indigo-600 text-white px-3 py-2 rounded flex-1">Export PNG ZIP</button>
+          <button id="exportPdfZipBtn" class="bg-violet-600 text-white px-3 py-2 rounded flex-1">Export PDF ZIP</button>
+        </div>
+
+        <div class="flex gap-2">
+          <button id="sendEmailsBtn" class="bg-sky-700 text-white px-3 py-2 rounded flex-1">Send Email (demo)</button>
+          <button id="sendWhatsBtn" class="bg-green-600 text-white px-3 py-2 rounded flex-1">Send WhatsApp (demo)</button>
+        </div>
+
+        <div class="mt-4">
+          <label class="flex items-center gap-2 text-sm">
+            <input id="simulateFail" type="checkbox" /> <span>Simulate random bounces/failures</span>
+          </label>
+        </div>
+
+        <div class="mt-4 text-xs text-slate-500">Tip: For printable PDFs, export with higher 'pdfDpi' (see code) or implement server-side PDF generation for consistent results.</div>
+      </section>
+
+      <!-- Participants table + actions -->
+      <section class="col-span-2 bg-white p-5 rounded shadow" aria-labelledby="participants-heading">
+        <h2 id="participants-heading" class="text-lg font-semibold mb-3">Participants</h2>
+
+        <div class="overflow-x-auto mb-4">
+          <table id="participantsTable" class="min-w-full text-sm">
+            <thead class="bg-slate-100">
+              <tr>
+                <th class="p-2 text-left">#</th>
+                <th class="p-2 text-left">Name</th>
+                <th class="p-2 text-left">Email</th>
+                <th class="p-2 text-left">Phone</th>
+                <th class="p-2 text-left">Cert ID</th>
+                <th class="p-2 text-left">Status</th>
+                <th class="p-2 text-left">Actions</th>
+              </tr>
+            </thead>
+            <tbody id="participantsBody"></tbody>
+          </table>
+        </div>
+
+        <div class="mb-6">
+          <div class="flex items-center gap-3">
+            <div class="w-full bg-slate-200 h-3 rounded overflow-hidden" aria-hidden>
+              <div id="progressBar" class="h-3 bg-emerald-500 w-0"></div>
+            </div>
+            <div id="progressLabel" class="text-sm text-slate-600 w-40 text-right mono">0 / 0</div>
+          </div>
+        </div>
+
+        <h3 class="text-md font-semibold mb-2">Certificate Previews</h3>
+        <div id="previews" class="grid grid-cols-1 md:grid-cols-2 gap-6"></div>
+
+        <!-- Hidden template used for rendering -->
+        <template id="certificateTemplate">
+          <div class="a4 p-8 border-8 border-transparent" style="border-image: linear-gradient(45deg,#2563eb,#9333ea,#f59e0b) 1; background: white center/cover no-repeat;">
+            <div class="flex flex-col h-full justify-between">
+              <header class="text-center">
+                <img src="" data-tmpl-logo alt="logo" class="mx-auto max-h-20 mb-3" />
+                <h1 class="text-4xl font-bold uppercase tracking-wide text-sky-800">Certificate of Participation</h1>
+                <p class="text-slate-600 text-lg mt-2">This certificate is proudly presented to</p>
+              </header>
+
+              <main class="text-center">
+                <div class="mb-4">
+                  <div class="participant-name text-5xl font-extrabold text-slate-900 border-b-4 border-blue-600 inline-block px-6 py-2"></div>
+                  <p class="text-slate-600 text-lg mt-3">for successfully attending</p>
+                </div>
+
+                <div class="event-details text-xl text-slate-800">
+                  <strong class="event-name text-purple-600"></strong><br />
+                  Organized by <b class="org-name"></b><br />
+                  on <span class="event-date text-blue-700"></span>
+                </div>
+              </main>
+
+              <footer class="flex justify-between items-end text-slate-700">
+                <div class="text-sm">
+                  Certificate ID: <b class="cert-id mono"></b><br />
+                  Issued on: <span class="issue-date"></span>
+                </div>
+
+                <div class="text-right">
+                  <div class="border-t border-slate-800 w-48 mx-auto mb-1"></div>
+                  <div class="signer-name font-semibold"></div>
+                  <div class="signer-title"></div>
+                </div>
+              </footer>
+            </div>
+          </div>
+        </template>
+
+      </section>
+
+      <!-- Dashboard row (full width) -->
+      <section class="col-span-3 mt-6 bg-white p-5 rounded shadow">
+        <h2 class="text-lg font-semibold mb-3">Delivery Dashboard</h2>
+        <div class="overflow-x-auto">
+          <table class="w-full text-sm">
+            <thead class="bg-slate-100">
+              <tr>
+                <th class="p-2 text-left">Certificate ID</th>
+                <th class="p-2 text-left">Recipient</th>
+                <th class="p-2 text-left">Email</th>
+                <th class="p-2 text-left">Channel</th>
+                <th class="p-2 text-left">Status</th>
+                <th class="p-2 text-left">Timestamp</th>
+              </tr>
+            </thead>
+            <tbody id="dashboardBody"></tbody>
+          </table>
+        </div>
+      </section>
+    </main>
+
+    <footer class="mt-6 text-sm text-slate-500">EventEye prototype — client-side demo. Replace simulated sending with real backend integrations for production (SendGrid, Mailgun, Twilio, WhatsApp Cloud API).</footer>
+  </div>
+
+  <script>
+  // --- Utilities ---
+  const { jsPDF } = window.jspdf;
+
+  function uid(prefix = '') {
+    return prefix + Math.random().toString(36).slice(2, 9).toUpperCase();
+  }
+
+  // RFC-compliant-ish CSV parser that handles quoted fields and commas inside quotes
+  function parseCSV(text) {
+    const rows = [];
+    const lines = text.replace(/\r\n/g, '\n').split('\n');
+    for (let raw of lines) {
+      if (!raw.trim()) continue;
+      const row = [];
+      let cur = '';
+      let inQuotes = false;
+      for (let i = 0; i < raw.length; i++) {
+        const ch = raw[i];
+        if (ch === '"') {
+          if (inQuotes && raw[i+1] === '"') {
+            cur += '"'; i++; // escaped quote
+          } else {
+            inQuotes = !inQuotes;
+          }
+        } else if (ch === ',' && !inQuotes) {
+          row.push(cur.trim()); cur = '';
+        } else {
+          cur += ch;
+        }
+      }
+      row.push(cur.trim());
+      // at least name field
+      if (!row[0]) continue;
+      rows.push({ name: row[0] || '', email: row[1] || '', phone: row[2] || '' });
+    }
+    return rows;
+  }
+
+  function qrDataUrlFor(text, size = 160) {
+    return `https://api.qrserver.com/v1/create-qr-code/?size=${size}x${size}&data=${encodeURIComponent(text)}`;
+  }
+
+  function sanitizeFilename(s = '') {
+    return s.replace(/[\\/:*?"<>|]/g, '_');
+  }
+
+  function escapeHtml(s = '') { return String(s).replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;'); }
+
+  // --- App state ---
+  const state = {
+    participants: [], // {name,email,phone,certId,status,previewDataUrl}
+    deliveries: [],
+    settings: {
+      logoUrl: document.getElementById('logoUrl').value,
+      pdfDpi: 300 // config for server-side ideally; client-side uses html2canvas scale
+    }
+  };
+
+  // --- DOM refs ---
+  const csvFile = document.getElementById('csvFile');
+  const csvText = document.getElementById('csvText');
+  const parseCsvBtn = document.getElementById('parseCsvBtn');
+  const clearBtn = document.getElementById('clearBtn');
+  const participantsBody = document.getElementById('participantsBody');
+  const previews = document.getElementById('previews');
+  const certTemplate = document.getElementById('certificateTemplate');
+  const renderAllBtn = document.getElementById('renderAllBtn');
+  const exportZipBtn = document.getElementById('exportZipBtn');
+  const exportPdfZipBtn = document.getElementById('exportPdfZipBtn');
+  const sendEmailsBtn = document.getElementById('sendEmailsBtn');
+  const sendWhatsBtn = document.getElementById('sendWhatsBtn');
+  const simulateFail = document.getElementById('simulateFail');
+  const dashboardBody = document.getElementById('dashboardBody');
+  const progressBar = document.getElementById('progressBar');
+  const progressLabel = document.getElementById('progressLabel');
+  const dropzone = document.getElementById('dropzone');
+
+  // --- Helpers: UI updates ---
+  function setProgress(done, total) {
+    const pct = total ? Math.round((done/total)*100) : 0;
+    progressBar.style.width = pct + '%';
+    progressLabel.textContent = `${done} / ${total}`;
+  }
+
+  function renderParticipantsTable() {
+    participantsBody.innerHTML = '';
+    state.participants.forEach((p, idx) => {
+      const tr = document.createElement('tr');
+      tr.innerHTML = `
+        <td class="p-2">${idx+1}</td>
+        <td class="p-2">${escapeHtml(p.name)}</td>
+        <td class="p-2">${escapeHtml(p.email)}</td>
+        <td class="p-2">${escapeHtml(p.phone || '')}</td>
+        <td class="p-2 mono">${p.certId}</td>
+        <td class="p-2 status-cell">${p.status}</td>
+        <td class="p-2">
+          <button data-idx="${idx}" class="render-btn bg-blue-500 text-white px-2 py-1 rounded text-xs">Render</button>
+          <button data-idx="${idx}" class="download-png-btn bg-gray-200 px-2 py-1 rounded text-xs ml-1">PNG</button>
+          <button data-idx="${idx}" class="download-pdf-btn bg-amber-500 px-2 py-1 rounded text-xs ml-1">PDF</button>
+        </td>
+      `;
+      participantsBody.appendChild(tr);
+    });
+
+    // attach listeners AFTER rendering to avoid duplicates
+    document.querySelectorAll('.render-btn').forEach(btn => btn.addEventListener('click', async (ev) => {
+      const idx = +btn.dataset.idx; await renderSinglePreview(state.participants[idx], idx, {force:true});
+    }));
+
+    document.querySelectorAll('.download-png-btn').forEach(btn => btn.addEventListener('click', async (ev) => {
+      const idx = +btn.dataset.idx; const blob = await renderCertificateToBlob(state.participants[idx]); saveAs(blob, `${state.participants[idx].certId} - ${sanitizeFilename(state.participants[idx].name)}.png`);
+    }));
+
+    document.querySelectorAll('.download-pdf-btn').forEach(btn => btn.addEventListener('click', async (ev) => {
+      const idx = +btn.dataset.idx; const pdfBlob = await renderCertificateToPdfBlob(state.participants[idx]); saveAs(pdfBlob, `${state.participants[idx].certId} - ${sanitizeFilename(state.participants[idx].name)}.pdf`);
+    }));
+  }
+
+  function renderDashboard() {
+    dashboardBody.innerHTML = '';
+    state.deliveries.forEach(d => {
+      const tr = document.createElement('tr');
+      tr.innerHTML = `
+        <td class="p-2 mono">${d.certId}</td>
+        <td class="p-2">${escapeHtml(d.name)}</td>
+        <td class="p-2">${escapeHtml(d.email)}</td>
+        <td class="p-2">${escapeHtml(d.channel)}</td>
+        <td class="p-2">${escapeHtml(d.status)}</td>
+        <td class="p-2">${escapeHtml(d.timestamp)}</td>
+      `;
+      dashboardBody.appendChild(tr);
+    });
+  }
+
+  // --- Rendering: template population + export helpers ---
+  function fillTemplate(node, participant) {
+    node.querySelector('.participant-name').textContent = participant.name;
+    node.querySelector('.event-name').textContent = document.getElementById('eventName').value;
+    node.querySelector('.org-name').textContent = document.getElementById('organizerName').value;
+    node.querySelector('.event-date').textContent = document.getElementById('eventDate').value;
+    node.querySelector('.cert-id').textContent = participant.certId;
+    node.querySelector('.issue-date').textContent = document.getElementById('issueDate').value;
+    node.querySelector('.signer-name').textContent = document.getElementById('signerName').value;
+    node.querySelector('.signer-title').textContent = document.getElementById('signerTitle').value;
+
+    const logo = node.querySelector('[data-tmpl-logo]');
+    const logoUrl = document.getElementById('logoUrl').value;
+    if (logoUrl) { logo.src = logoUrl; logo.style.display = 'block'; } else { logo.style.display = 'none'; }
+  }
+
+  async function renderSinglePreview(participant, idx, opts = {}) {
+    const tpl = document.getElementById('certificateTemplate');
+    const node = tpl.content.firstElementChild.cloneNode(true);
+    fillTemplate(node, participant);
+
+    // add QR in a corner
+    const qrImg = document.createElement('img');
+    const token = participant.certId.toLowerCase();
+    const host = location.origin;
+    const verifyUrl = `${host}/verify/${token}`;
+    qrImg.src = qrDataUrlFor(verifyUrl, 120);
+    qrImg.alt = 'QR';
+    qrImg.className = 'absolute right-6 top-6 w-24 h-24 border p-1 bg-white';
+    node.style.position = 'relative';
+    node.appendChild(qrImg);
+
+    const previewArea = document.createElement('div');
+    previewArea.className = 'preview-wrap p-4 border rounded';
+    previewArea.appendChild(node);
+
+    const holder = document.getElementById(`preview-${idx}`) || document.createElement('div');
+    holder.id = `preview-${idx}`;
+    holder.innerHTML = '';
+    holder.appendChild(previewArea);
+
+    // attach to DOM in the previews container
+    if (!document.getElementById(`preview-${idx}`)) {
+      const card = document.createElement('div');
+      card.className = 'bg-white p-4 rounded shadow flex gap-4';
+      card.innerHTML = `
+        <div class="w-72 h-100 overflow-hidden border" id="slot-${idx}"></div>
+        <div class="flex-1">
+          <h3 class="font-semibold">${escapeHtml(participant.name)}</h3>
+          <div class="text-sm text-slate-600">ID: ${participant.certId}</div>
+          <div class="mt-2 space-x-2">
+            <button data-idx="${idx}" class="render-one bg-emerald-600 text-white px-3 py-1 rounded text-sm">Render</button>
+            <button data-idx="${idx}" class="download-one-pdf bg-amber-500 text-white px-3 py-1 rounded text-sm">Download PDF</button>
+          </div>
+        </div>
+      `;
+      const left = card.querySelector(`#slot-${idx}`);
+      left.appendChild(holder);
+      previews.appendChild(card);
+
+      // attach actions
+      card.querySelector('.render-one').addEventListener('click', () => renderSinglePreview(state.participants[idx], idx, {force:true}));
+      card.querySelector('.download-one-pdf').addEventListener('click', async () => {
+        const pdfBlob = await renderCertificateToPdfBlob(state.participants[idx]);
+        saveAs(pdfBlob, `${state.participants[idx].certId} - ${sanitizeFilename(state.participants[idx].name)}.pdf`);
+      });
+    }
+
+    // create a preview image for quick view (not used for export)
+    try {
+      const canvas = await html2canvas(node, {scale: 1});
+      participant.previewDataUrl = canvas.toDataURL('image/png');
+    } catch (err) {
+      console.warn('Preview render failed', err);
+    }
+
+    // re-render table statuses
+    renderParticipantsTable();
+  }
+
+  async function renderCertificateToBlob(participant) {
+    const tpl = document.getElementById('certificateTemplate');
+    const node = tpl.content.firstElementChild.cloneNode(true);
+    fillTemplate(node, participant);
+
+    const token = participant.certId.toLowerCase();
+    const verifyUrl = `${location.origin}/verify/${token}`;
+    const qrImg = document.createElement('img');
+    qrImg.src = qrDataUrlFor(verifyUrl, 400);
+    qrImg.alt = 'QR';
+    qrImg.style.position = 'absolute'; qrImg.style.right = '40px'; qrImg.style.top = '40px'; qrImg.style.width = '120px'; qrImg.style.height = '120px';
+    node.style.position = 'relative'; node.appendChild(qrImg);
+
+    const canvas = await html2canvas(node, {scale: 2, useCORS: true});
+    const blob = await new Promise(resolve => canvas.toBlob(resolve, 'image/png'));
+    return blob;
+  }
+
+  async function renderCertificateToPdfBlob(participant) {
+    // create DOM + render to canvas
+    const tpl = document.getElementById('certificateTemplate');
+    const node = tpl.content.firstElementChild.cloneNode(true);
+    fillTemplate(node, participant);
+
+    const token = participant.certId.toLowerCase();
+    const verifyUrl = `${location.origin}/verify/${token}`;
+    const qrImg = document.createElement('img');
+    qrImg.src = qrDataUrlFor(verifyUrl, 400);
+    qrImg.alt = 'QR';
+    qrImg.style.position = 'absolute'; qrImg.style.right = '40px'; qrImg.style.top = '40px'; qrImg.style.width = '120px'; qrImg.style.height = '120px';
+    node.style.position = 'relative'; node.appendChild(qrImg);
+
+    // attempt higher scale for better print quality; browsers vary
+    const scale = 2; // raising much higher may be memory heavy client-side
+    const canvas = await html2canvas(node, {scale, useCORS:true});
+    const imgData = canvas.toDataURL('image/jpeg', 0.95);
+
+    const pdf = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' });
+    const pdfWidth = pdf.internal.pageSize.getWidth();
+    const pdfHeight = pdf.internal.pageSize.getHeight();
+
+    const pxToMm = (px) => (px * 25.4) / 96; // approx 96 DPI
+    const imgWidthMm = pxToMm(canvas.width);
+    const imgHeightMm = pxToMm(canvas.height);
+
+    const scaleFit = Math.min(pdfWidth / imgWidthMm, pdfHeight / imgHeightMm);
+    const renderWidth = imgWidthMm * scaleFit;
+    const renderHeight = imgHeightMm * scaleFit;
+    const x = (pdfWidth - renderWidth) / 2;
+    const y = (pdfHeight - renderHeight) / 2;
+
+    pdf.addImage(imgData, 'JPEG', x, y, renderWidth, renderHeight);
+    return pdf.output('blob');
+  }
+
+  // --- Bulk operations (with concurrency) ---
+  async function exportAllAsZip(type = 'png') {
+    if (!state.participants.length) return alert('No participants loaded.');
+    const zip = new JSZip();
+    const folder = zip.folder(type === 'png' ? 'certificates_png' : 'certificates_pdf');
+
+    setProgress(0, state.participants.length);
+
+    // limit concurrency to avoid blocking the browser
+    const concurrency = 3;
+    let index = 0;
+    async function worker() {
+      while (index < state.participants.length) {
+        const i = index++; const p = state.participants[i];
+        try {
+          if (type === 'png') {
+            const blob = await renderCertificateToBlob(p);
+            folder.file(`${p.certId} - ${sanitizeFilename(p.name)}.png`, blob);
+          } else {
+            const blob = await renderCertificateToPdfBlob(p);
+            folder.file(`${p.certId} - ${sanitizeFilename(p.name)}.pdf`, blob);
+          }
+        } catch (e) {
+          console.warn('failed to render', p, e);
+        }
+        setProgress(Math.min(i+1, state.participants.length), state.participants.length);
+      }
+    }
+
+    const workers = Array.from({length: concurrency}).map(() => worker());
+    await Promise.all(workers);
+
+    const content = await zip.generateAsync({type:'blob'});
+    saveAs(content, `EventEye_Certificates_${type.toUpperCase()}_${new Date().toISOString().slice(0,10)}.zip`);
+    setProgress(0, 0);
+  }
+
+  async function bulkSend(channel = 'email') {
+    if (!state.participants.length) return alert('No participants loaded.');
+    const simulateFailures = simulateFail.checked;
+    setProgress(0, state.participants.length);
+
+    for (let i=0;i<state.participants.length;i++){
+      const p = state.participants[i];
+      p.status = 'sending';
+      renderParticipantsTable();
+
+      // server side recommended. We do client-side PDF for demo
+      try {
+        const blob = await renderCertificateToPdfBlob(p);
+        await new Promise(res => setTimeout(res, 300 + Math.random()*800));
+        const failed = simulateFailures && Math.random() < 0.12;
+        if (failed) {
+          p.status = 'bounced';
+          recordDelivery(p, channel, 'bounced');
+        } else {
+          p.status = 'delivered';
+          recordDelivery(p, channel, 'delivered');
+        }
+      } catch (e) {
+        p.status = 'error'; recordDelivery(p, channel, 'error');
+      }
+
+      setProgress(i+1, state.participants.length);
+    }
+
+    renderParticipantsTable(); renderDashboard(); setProgress(0,0);
+    alert(`Bulk ${channel} sending complete (simulated). Check dashboard for details.`);
+  }
+
+  function recordDelivery(participant, channel, status) {
+    state.deliveries.unshift({ certId: participant.certId, name: participant.name, email: participant.email, channel, status, timestamp: new Date().toLocaleString() });
+  }
+
+  // --- Event wiring ---
+  parseCsvBtn.addEventListener('click', async () => {
+    let rows = [];
+    if (csvFile.files.length) {
+      const f = csvFile.files[0];
+      const text = await f.text(); rows = parseCSV(text);
+    } else if (csvText.value.trim()) { rows = parseCSV(csvText.value); }
+    else { alert('Please upload CSV or paste contents.'); return; }
+
+    state.participants = rows.map(r => ({ ...r, certId: uid('EVT-'), status: 'pending', previewDataUrl: null }));
+    renderParticipantsTable(); previews.innerHTML = '';
+    // auto-render first few previews for speed
+    const first = Math.min(6, state.participants.length);
+    for (let i=0;i<first;i++) renderSinglePreview(state.participants[i], i).catch(console.warn);
+  });
+
+  clearBtn.addEventListener('click', () => {
+    csvFile.value = ''; csvText.value = ''; state.participants = []; state.deliveries = []; renderParticipantsTable(); previews.innerHTML = ''; renderDashboard(); setProgress(0,0);
+  });
+
+  renderAllBtn.addEventListener('click', () => {
+    // render all previews (may take time)
+    previews.innerHTML = '';
+    state.participants.forEach((p, idx) => renderSinglePreview(p, idx).catch(console.warn));
+  });
+
+  exportZipBtn.addEventListener('click', () => exportAllAsZip('png'));
+  exportPdfZipBtn.addEventListener('click', () => exportAllAsZip('pdf'));
+  sendEmailsBtn.addEventListener('click', () => bulkSend('email'));
+  sendWhatsBtn.addEventListener('click', () => bulkSend('whatsapp'));
+
+  // drag & drop UX
+  dropzone.addEventListener('click', () => csvFile.click());
+  dropzone.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') csvFile.click(); });
+
+  dropzone.addEventListener('dragover', (e) => { e.preventDefault(); dropzone.classList.add('ring-2','ring-sky-300'); });
+  dropzone.addEventListener('dragleave', (e) => { dropzone.classList.remove('ring-2','ring-sky-300'); });
+  dropzone.addEventListener('drop', (e) => {
+    e.preventDefault(); dropzone.classList.remove('ring-2','ring-sky-300');
+    const f = e.dataTransfer.files[0]; if (f) { csvFile.files = e.dataTransfer.files; csvFile.dispatchEvent(new Event('change')); }
+  });
+
+  csvFile.addEventListener('change', async (e) => {
+    if (!csvFile.files.length) return;
+    const f = csvFile.files[0]; const text = await f.text(); csvText.value = text.slice(0, 2000); // preview first part
+  });
+
+  // small seed demo
+  (function seedDemo(){
+    const demo = ['Jatin Verma,jatin@example.com,919876543210','Aisha Khan,aisha@example.com,919812345678','Rohit Singh,rohit@example.com,919701234567'].join('\n');
+    csvText.value = demo;
+  })();
+
+  // expose for debugging
+  window.state = state;
+  window.renderPreviews = () => state.participants.forEach((p,i) => renderSinglePreview(p,i).catch(console.warn));
+
+  </script>
+</body>
+</html>
